@@ -1,0 +1,90 @@
+name: Workforce SQL CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - workforce.sql
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: CI - Test the SQL
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the latest employee record is kept
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          db = sqlite3.connect(":memory:")
+          db.executescript("""
+              CREATE TABLE employee_updates (
+                  employee_id TEXT,
+                  store TEXT,
+                  updated_at TEXT
+              );
+
+              INSERT INTO employee_updates VALUES
+                  ('E101', 'Store A', '2025-01-01'),
+                  ('E101', 'Store B', '2025-02-01'),
+                  ('E102', 'Store A', '2025-01-01');
+          """)
+
+          actual = db.execute(Path("workforce.sql").read_text()).fetchall()
+          expected = [("E101", "Store B"), ("E102", "Store A")]
+
+          print("Expected:", expected, flush=True)
+          print("Actual:  ", actual, flush=True)
+
+          if actual != expected:
+              raise SystemExit("FAIL: Expected one latest record per employee.")
+
+          print("PASS: One latest record per employee.")
+          PY
+
+  demo_release:
+    name: CD - Release and run the demo
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stage the approved SQL in the demo release folder
+        run: |
+          mkdir -p demo-release
+          cp workforce.sql demo-release/workforce.sql
+          echo "SQL staged for commit $GITHUB_SHA"
+
+      - name: Simulate the next workforce job on a fresh sample
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          db = sqlite3.connect(":memory:")
+          db.executescript("""
+              CREATE TABLE employee_updates (
+                  employee_id TEXT,
+                  store TEXT,
+                  updated_at TEXT
+              );
+
+              INSERT INTO employee_updates VALUES
+                  ('E201', 'Store C', '2025-01-01'),
+                  ('E201', 'Store D', '2025-03-01'),
+                  ('E202', 'Store C', '2025-03-01');
+          """)
+
+          sql = Path("demo-release/workforce.sql").read_text()
+          for employee_id, store in db.execute(sql):
+              print(f"{employee_id} | {store}")
+          PY
